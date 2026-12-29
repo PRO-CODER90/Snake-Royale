@@ -1248,6 +1248,7 @@
     if (conns.length >= 4) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); return; }
     conn.q = []; conn.known = new Set(); conn.inp = { a: 0, b: 0 }; conn.snake = null;
     conns.push(conn);
+    setTimeout(() => { if (!conn.snake && conns.includes(conn)) { conn.close(); dropConn(conn); } }, 10000);   // free the slot of a silent connection
     conn.onMessage = (m) => hostMsg(conn, m);
     conn.onClose = () => dropConn(conn);
   }
@@ -1259,7 +1260,7 @@
       const n = conns.indexOf(conn) + 1;
       s.isPlayer = true; s.remote = conn; s.human = -1; s.name = cleanName(m.name) || `Friend ${n}`; s.hunter = false;
       s.hue = HUES[n % HUES.length]; s.skin = BOT_SKINS[n % BOT_SKINS.length]; s.think = 1e9;
-      { const k = +m.skin; if (Number.isInteger(k) && SKINS[k]) { s.skin = k; s.hue = SKINS[k].h; } }
+      { const k = m.skin; if (Number.isInteger(k) && SKINS[k]) { s.skin = k; s.hue = SKINS[k].h; } }
       conn.snake = s;
       if (!endless()) { const a = rnd() * TAU, r = Math.sqrt(rnd()) * Math.min(zone.r * 0.7, 1500); resetBody(s, zone.cx + Math.cos(a) * r, zone.cy + Math.sin(a) * r, rnd() * TAU, 12); s.alive = true; s.kills = 0; s.maxLen = 12; s.protect = 3.5; s.shield = 0; s.magnet = 0; }
       else respawnSnake(s, true);
@@ -1267,7 +1268,7 @@
       conn.snake = s; conn.zid = zonePlan ? zonePlan.id : 0; conn.send({ t: 'welcome', id: s.id, arena, theme, tm: time, zp: zonePlan });
       say(`${s.name} joined the room!`, '#9dffd2', 4); updateRoom();
     } else if (m.t === 'in' && conn.snake) {
-      const a = +m.a; if (isFinite(a)) conn.inp = { a, b: m.b ? 1 : 0 };
+      const a = m.a; if (Number.isFinite(a)) conn.inp = { a, b: m.b ? 1 : 0 };
     } else if (m.t === 'respawn' && conn.snake && !conn.snake.alive) respawnSnake(conn.snake);
   }
   function dropConn(conn) {
@@ -1325,11 +1326,15 @@
     });
   }
   function cliMsg(m) {
+    try { readHost(m); } catch (e) { leaveOnline(false); setStatus('The room sent bad data. You left the room.'); }
+  }
+  const num = (v, max) => clamp(Number(v) || 0, -max, max);
+  function readHost(m) {
     if (!m) return;
     if (m.t === 'welcome') {
       const js = joinState; if (js) { js.done = true; clearTimeout(js.to); }
-      online = 'client'; roomCode = js ? js.code : ''; arena = m.arena === 'zone' ? 'zone' : 'endless'; theme = (m.theme | 0) % THEMES.length; mode = 1; demo = false; myId = m.id;
-      snakes = []; humans = []; foods = []; parts = []; msgs = []; respawnQ = []; cliSnakes = new Map(); cliInfo = {}; zonePlan = m.zp || null; time = m.tm; zone = zoneAt(time); phase = 'play';
+      online = 'client'; roomCode = js ? js.code : ''; arena = m.arena === 'zone' ? 'zone' : 'endless'; theme = (m.theme >>> 0) % THEMES.length; mode = 1; demo = false; myId = m.id;
+      snakes = []; humans = []; foods = []; parts = []; msgs = []; respawnQ = []; cliSnakes = new Map(); cliInfo = {}; zonePlan = m.zp || null; time = num(m.tm, 1e7); zone = zoneAt(time); phase = 'play';
       menuOpen = false; $('menu').hidden = true; $('over').hidden = true; $('again').textContent = 'Respawn'; hintUntil = time + 8; deadSince = 0;
       SDK.gameplayStart(); updateRoom(); say(`You joined room ${roomCode}!`, '#9dffd2', 4);
     } else if (m.t === 'full') { const js = joinState; if (js) { js.done = true; clearTimeout(js.to); } setStatus('That room is full (5 players max).'); }
@@ -1339,10 +1344,11 @@
   function onSnap(m) {
     const now = performance.now();
     if (m.zp) zonePlan = m.zp;
-    time = m.tm; zone = zoneAt(time);
-    for (const e of m.I || []) { e[1] = cleanName(e[1]) || '?'; cliInfo[e[0]] = { name: e[1], hue: e[2], skin: e[3], pl: e[4], hn: e[5] }; const o = cliSnakes.get(e[0]); if (o) { o.name = e[1]; o.hue = e[2]; o.skin = e[3]; o.isPlayer = !!e[4]; o.hunter = !!e[5]; } }
+    time = num(m.tm, 1e7); zone = zoneAt(time);
+    for (const e of (m.I || []).slice(0, 64)) { e[1] = cleanName(e[1]) || '?'; cliInfo[e[0]] = { name: e[1], hue: e[2], skin: e[3], pl: e[4], hn: e[5] }; const o = cliSnakes.get(e[0]); if (o) { o.name = e[1]; o.hue = e[2]; o.skin = e[3]; o.isPlayer = !!e[4]; o.hunter = !!e[5]; } }
     const seen = new Set();
-    for (const e of m.S) {
+    for (const raw of m.S.slice(0, 64)) {
+      const e = [raw[0], num(raw[1], 1e6), num(raw[2], 1e6), num(raw[3], 1e4), num(raw[4], 50000), raw[5], num(raw[6], 100), num(raw[7], 100), num(raw[8], 100), num(raw[9], 1e6)];
       const id = e[0], inf = cliInfo[id] || { name: '?', hue: (id * 47) % 360, skin: id % BOT_SKINS.length, pl: 0 };
       let s = cliSnakes.get(id);
       if (!s) { s = makeSnake(inf.name, inf.hue, -1, e[1], e[2], e[3]); s.id = id; s.skin = inf.skin; s.isPlayer = !!inf.pl; s.hunter = !!inf.hn; s.protect = 0; s.alive = true; resetBody(s, e[1], e[2], e[3], e[4] / 10); cliSnakes.set(id, s); }
@@ -1360,8 +1366,8 @@
     snakes = [...cliSnakes.values()].filter((s) => s.alive);
     cliBoard = { top: (m.L || []).slice(0, 5).map((e) => [e[0], cleanName(e[1]) || '?', e[2]]), rk: Y[1], alive: m.A, n: m.N };
     if (m.N !== shownN) { shownN = m.N; updateRoom(); }
-    if (m.F) { foods = []; for (let i = 0; i < m.F.length; i += 5) foods.push({ x: m.F[i], y: m.F[i + 1], h: m.F[i + 2], t: m.F[i + 3], v: m.F[i + 4] / 10, ph: (i * 7) % 6 }); }
-    for (const e of m.E || []) {
+    if (m.F) { foods = []; for (let i = 0; i < Math.min(m.F.length, 12000); i += 5) foods.push({ x: m.F[i], y: m.F[i + 1], h: m.F[i + 2], t: m.F[i + 3], v: m.F[i + 4] / 10, ph: (i * 7) % 6 }); }
+    for (const e of (m.E || []).slice(0, 60)) {
       if (e[0] === 'd') { deathFx(e[1], e[2], e[3]); const p = me(); if (p && Math.hypot(e[1] - p.x, e[2] - p.y) < 700) { shake = Math.max(shake, 7); Snd.boom(); } }
       else if (e[0] === 'm') { msgs.push({ text: String(e[1]).slice(0, 80), color: String(e[2]), t: time, life: +e[3] || 4 }); if (msgs.length > 4) msgs.shift(); }
     }
@@ -1462,7 +1468,7 @@
   }
   $('intro2p').addEventListener('click', endIntro);
   const nameInput = $('m-name');
-  function cleanName(v) { return String(v || '').replace(/[^\p{L}\p{N} _.\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 12); }
+  function cleanName(v) { return (typeof v === 'string' ? v : '').replace(/[^\p{L}\p{N} _.\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 12); }
   function playerName() { return cleanName(profile.name) || 'You'; }
   function saveName() { profile.name = cleanName(nameInput.value); SDK.save(C.SAVE_KEY, profile); }
   nameInput.addEventListener('input', () => { const c = nameInput.value.replace(/[^\p{L}\p{N} _.\-]/gu, ''); if (c !== nameInput.value) nameInput.value = c; profile.name = cleanName(c); });

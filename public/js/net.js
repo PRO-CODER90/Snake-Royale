@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', PREFIX = 'snkroyale-';
-  const newCode = () => { let c = ''; for (let i = 0; i < 5; i++) c += ALPHA[Math.floor(Math.random() * ALPHA.length)]; return c; };
+  const newCode = () => { let c = ''; for (const b of crypto.getRandomValues(new Uint8Array(5))) c += ALPHA[b % ALPHA.length]; return c; };
   const wrap = (c) => {
     const w = { id: Math.random().toString(36).slice(2), open: true, onMessage: null, onClose: null, send(o) { if (w.open) try { c.send(o); } catch (e) { /* ignore */ } }, close() { w.open = false; try { c.close(); } catch (e) { /* ignore */ } } };
     c.on('data', (d) => { if (w.onMessage) w.onMessage(d); });
@@ -11,14 +11,16 @@
     return w;
   };
   const peerHost = (h) => {
-    let peer = null, tries = 0, closed = false;
+    let peer = null, tries = 0, closed = false, ready = false;
     const make = () => {
       const code = newCode();
       peer = new window.Peer(PREFIX + code, { debug: 0 });
-      peer.on('open', () => h.onCode(code));
+      peer.on('open', () => { ready = true; h.onCode(code); });
+      // losing the broker must not end a running room: players stay connected, so just reconnect
+      peer.on('disconnected', () => { if (ready && !closed) setTimeout(() => { if (!closed && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 3000); });
       peer.on('connection', (c) => { c.on('open', () => h.onJoin(wrap(c))); });
       peer.on('error', (e) => {
-        if (e && e.type === 'unavailable-id' && tries++ < 5 && !closed) { try { peer.destroy(); } catch (x) { /* ignore */ } make(); } else if (!closed) h.onError(e);
+        if (e && e.type === 'unavailable-id' && tries++ < 5 && !closed) { try { peer.destroy(); } catch (x) { /* ignore */ } make(); } else if (!closed && !ready) h.onError(e);
       });
     };
     make();
