@@ -47,7 +47,7 @@
   let coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   const profile = { best: 0, wins: 0, games: 0, kills: 0, skin: 0, muted: false, name: '' };
   let kflash = 0;
-  const skinOpen = (i) => { const u = SKINS[i] && SKINS[i].u; return !!SKINS[i] && (C.DEBUG && /[?&]unlock=1/.test(location.search) || !u || (u.g && profile.games >= u.g) || (u.w && profile.wins >= u.w) || (u.b && profile.best >= u.b) || (u.k && profile.kills >= u.k)); };
+  const skinOpen = (i) => { const u = SKINS[i] && SKINS[i].u; return !!SKINS[i] && (!u || (u.g && profile.games >= u.g) || (u.w && profile.wins >= u.w) || (u.b && profile.best >= u.b) || (u.k && profile.kills >= u.k)); };
   const mySkin = () => (skinOpen(profile.skin) ? profile.skin : 0);
   const dbg = { auto: false };
   const endless = () => arena === 'endless';
@@ -1340,7 +1340,7 @@
     const now = performance.now();
     if (m.zp) zonePlan = m.zp;
     time = m.tm; zone = zoneAt(time);
-    for (const e of m.I || []) { cliInfo[e[0]] = { name: e[1], hue: e[2], skin: e[3], pl: e[4], hn: e[5] }; const o = cliSnakes.get(e[0]); if (o) { o.name = e[1]; o.hue = e[2]; o.skin = e[3]; o.isPlayer = !!e[4]; o.hunter = !!e[5]; } }
+    for (const e of m.I || []) { e[1] = cleanName(e[1]) || '?'; cliInfo[e[0]] = { name: e[1], hue: e[2], skin: e[3], pl: e[4], hn: e[5] }; const o = cliSnakes.get(e[0]); if (o) { o.name = e[1]; o.hue = e[2]; o.skin = e[3]; o.isPlayer = !!e[4]; o.hunter = !!e[5]; } }
     const seen = new Set();
     for (const e of m.S) {
       const id = e[0], inf = cliInfo[id] || { name: '?', hue: (id * 47) % 360, skin: id % BOT_SKINS.length, pl: 0 };
@@ -1358,12 +1358,12 @@
       mine.alive = !!Y[0] && seen.has(myId); mine.rank = Y[1]; mine.maxLen = Y[3]; mine.diedAt = Y[4]; if (!mine.alive) mine.kills = Y[2];
     }
     snakes = [...cliSnakes.values()].filter((s) => s.alive);
-    cliBoard = { top: m.L, rk: Y[1], alive: m.A, n: m.N };
+    cliBoard = { top: (m.L || []).slice(0, 5).map((e) => [e[0], cleanName(e[1]) || '?', e[2]]), rk: Y[1], alive: m.A, n: m.N };
     if (m.N !== shownN) { shownN = m.N; updateRoom(); }
     if (m.F) { foods = []; for (let i = 0; i < m.F.length; i += 5) foods.push({ x: m.F[i], y: m.F[i + 1], h: m.F[i + 2], t: m.F[i + 3], v: m.F[i + 4] / 10, ph: (i * 7) % 6 }); }
     for (const e of m.E || []) {
       if (e[0] === 'd') { deathFx(e[1], e[2], e[3]); const p = me(); if (p && Math.hypot(e[1] - p.x, e[2] - p.y) < 700) { shake = Math.max(shake, 7); Snd.boom(); } }
-      else if (e[0] === 'm') { msgs.push({ text: String(e[1]), color: String(e[2]), t: time, life: +e[3] || 4 }); if (msgs.length > 4) msgs.shift(); }
+      else if (e[0] === 'm') { msgs.push({ text: String(e[1]).slice(0, 80), color: String(e[2]), t: time, life: +e[3] || 4 }); if (msgs.length > 4) msgs.shift(); }
     }
   }
   function clientStep(dt) {
@@ -1691,6 +1691,5 @@
     else if (C.ONLINE_ENABLED && C.START_MENU && SDK.instant() && window.Net && window.Net.available()) { pick = 3; startMode(3, 'zone'); }   // CrazyGames "Instant Multiplayer": straight into a new private room
     SDK.onJoinRoom((q) => { const c = q && (q.room || q.roomName || q.roomId); if (c && C.ONLINE_ENABLED) { if (online) leaveOnline(true); menuOpen = true; $('menu').hidden = false; showStep('O'); $('m-code').value = String(c).toUpperCase(); joinRoom(c); } });
   }
-  if (C.DEBUG) window.__dbg = { endGame, restart, Snd, get parts() { return parts; }, profile, drawSkinPreview, SKINS, get hold() { return introHold; }, render: (t) => render(t), openPause, closePause, exitGame, joinRoom, startHosting, get online() { return online; }, get roomCode() { return roomCode; }, get cliSnakes() { return cliSnakes; }, get conns() { return conns; }, get foodsN() { return foods.length; }, step, dbg, newGame, openMenu, startMode, get snakes() { return snakes; }, get humans() { return humans; }, get foods() { return foods; }, get phase() { return phase; }, get zone() { return zone; }, get plan() { return zonePlan; }, makePlan, get time() { return time; }, get mode() { return mode; }, get arena() { return arena; }, get demo() { return demo; }, get player() { return humans[0]; } };
   start();
 })();

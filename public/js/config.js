@@ -1,7 +1,7 @@
-// Settings. Set ADS_ENABLED to true only after CrazyGames selects the game for Full Launch.
+// Settings.
 window.CONFIG = {
   ADS_ENABLED: false,
-  ONLINE_ENABLED: true,  // false hides 'Play with friends' (the CrazyGames build turns it off, see notes)
+  ONLINE_ENABLED: true,  // false hides 'Play with friends'
   START_MENU: true,      // true: show the mode menu first. false: jump straight into a 1-player Danger zone game.
   SAVE_KEY: 'snakeroyale.v1',
   ARENA_R: 2400,        // arena radius in world units
@@ -17,10 +17,3 @@ window.CONFIG = {
     { r: 70,   hold: 8,  shrink: 8 }
   ]
 };
-(function () {
-  // Test switches, honoured only on your own computer.
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || location.protocol === 'file:';
-  const q = new URLSearchParams(location.search);
-  if (local && q.get('ads') === '1') window.CONFIG.ADS_ENABLED = true;
-  window.CONFIG.DEBUG = false;
-})();
