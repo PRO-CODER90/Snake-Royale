@@ -59,6 +59,10 @@
   const qEv = (c, ev) => { if (c && c.q) { c.q.push(ev); if (c.q.length > 60) c.q.shift(); } };
   const bcEv = (ev) => { for (const c of conns) qEv(c, ev); };
 
+  // Pause freezes everything, unless friends are in the room: their match has to go on.
+  let redraw = false;
+  const frozen = () => menuOpen && !demo && (!online || (online === 'host' && !conns.some((c) => c.open)));
+
   // ---------- sound ----------
   const Snd = {
     ctx: null, master: null, sfx: null, mus: null, nbuf: null, mt: 0, stp: 0, timer: 0, combo: 0, lastEat: 0,
@@ -77,7 +81,7 @@
         this.timer = setInterval(() => this.sched(), 120);
       } catch (e) { this.ctx = null; }
     },
-    muted() { return profile.muted || SDK.sdkMute || adPaused; },
+    muted() { return profile.muted || SDK.sdkMute || adPaused || frozen(); },
     off() { return this.muted() || demo; },
     voice(t, f, d, type, v, att, bus, slide) {
       const c = this.ctx, o = c.createOscillator(), a = c.createGain();
@@ -1647,6 +1651,7 @@
     W = window.innerWidth; H = window.innerHeight;
     cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
     cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    redraw = true;   // resizing clears the canvas
   }
   window.addEventListener('resize', resize);
 
@@ -1656,12 +1661,13 @@
     requestAnimationFrame(frame);
     if (!last) last = now;
     const d = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
-    if (paused || adPaused) return;
+    if (paused || adPaused || (frozen() && !redraw)) return;
+    redraw = false;
     // adaptive resolution: if the machine cannot keep up, render fewer pixels
     emaDt += (d - emaDt) * 0.05;
     if (now - lastAdapt > 2500 && emaDt > 0.024 && dprCap > 1) { dprCap = Math.max(1, Math.min(dprCap, dpr) - 0.25); lastAdapt = now; resize(); }
     if (online === 'client') clientStep(d);
-    else if ((!menuOpen || demo || online) && !introHold) {
+    else if (!frozen() && !introHold) {
       const n = Math.max(1, Math.ceil(d / 0.02)), dt = d / n;   // sub-step only when a frame took long
       for (let i = 0; i < n; i++) step(dt);
     }
