@@ -52,16 +52,16 @@
   const dbg = { auto: false };
   const endless = () => arena === 'endless';
   // online state: online = null | 'host' | 'client'
-  let online = null, netH = null, conns = [], cliSnakes = new Map(), cliInfo = {}, cliBoard = { top: [], rk: 0, alive: 0, n: 1 }, myId = 0, cconn = null;
+  let online = null, netH = null, conns = [], cliSnakes = new Map(), cliInfo = Object.create(null), cliBoard = { top: [], rk: 0, alive: 0, n: 1 }, myId = 0, cconn = null;
   let shownN = 0, roomCode = '', snapT = 0, snapN = 0, roundT = 0, deadSince = 0, sendIn = 0, joinState = null;
   const me = () => humans[0] || null;
   const totalPh = C.PHASES.reduce((a, p) => a + p.hold + p.shrink, 0);
   const qEv = (c, ev) => { if (c && c.q) { c.q.push(ev); if (c.q.length > 60) c.q.shift(); } };
   const bcEv = (ev) => { for (const c of conns) qEv(c, ev); };
 
-  // Pause freezes everything, unless friends are in the room: their match has to go on.
+  // Pause freezes this screen. Only a host with friends in the room keeps going, because the match runs on their device.
   let redraw = false;
-  const frozen = () => menuOpen && !demo && (!online || (online === 'host' && !conns.some((c) => c.open)));
+  const frozen = () => menuOpen && !demo && (!online || online === 'client' || (online === 'host' && !conns.some((c) => c.open)));
 
   // ---------- sound ----------
   const Snd = {
@@ -1338,7 +1338,7 @@
     if (m.t === 'welcome') {
       const js = joinState; if (js) { js.done = true; clearTimeout(js.to); }
       online = 'client'; roomCode = js ? js.code : ''; arena = m.arena === 'zone' ? 'zone' : 'endless'; theme = (m.theme >>> 0) % THEMES.length; mode = 1; demo = false; myId = m.id;
-      snakes = []; humans = []; foods = []; parts = []; msgs = []; respawnQ = []; cliSnakes = new Map(); cliInfo = {}; zonePlan = m.zp || null; time = num(m.tm, 1e7); zone = zoneAt(time); phase = 'play';
+      snakes = []; humans = []; foods = []; parts = []; msgs = []; respawnQ = []; cliSnakes = new Map(); cliInfo = Object.create(null); zonePlan = m.zp || null; time = num(m.tm, 1e7); zone = zoneAt(time); phase = 'play';
       menuOpen = false; $('menu').hidden = true; $('over').hidden = true; $('again').textContent = 'Respawn'; hintUntil = time + 8; deadSince = 0;
       SDK.gameplayStart(); updateRoom(); say(`You joined room ${roomCode}!`, '#9dffd2', 4);
     } else if (m.t === 'full') { const js = joinState; if (js) { js.done = true; clearTimeout(js.to); } setStatus('That room is full (5 players max).'); }
@@ -1371,6 +1371,7 @@
     cliBoard = { top: (m.L || []).slice(0, 5).map((e) => [e[0], cleanName(e[1]) || '?', e[2]]), rk: Y[1], alive: m.A, n: m.N };
     if (m.N !== shownN) { shownN = m.N; updateRoom(); }
     if (m.F) { foods = []; for (let i = 0; i < Math.min(m.F.length, 12000); i += 5) foods.push({ x: m.F[i], y: m.F[i + 1], h: m.F[i + 2], t: m.F[i + 3], v: m.F[i + 4] / 10, ph: (i * 7) % 6 }); }
+    if (parts.length > 1200) parts.splice(0, parts.length - 1200);   // nothing else trims while paused
     for (const e of (m.E || []).slice(0, 60)) {
       if (e[0] === 'd') { deathFx(e[1], e[2], e[3]); const p = me(); if (p && Math.hypot(e[1] - p.x, e[2] - p.y) < 700) { shake = Math.max(shake, 7); Snd.boom(); } }
       else if (e[0] === 'm') { msgs.push({ text: String(e[1]).slice(0, 80), color: String(e[2]), t: time, life: +e[3] || 4 }); if (msgs.length > 4) msgs.shift(); }
@@ -1536,7 +1537,8 @@
     menuOpen = true; SDK.gameplayStop();
     const lab = online ? `Online room ${roomCode}` : mode === 2 ? '2 players, one screen' : 'Play with AI';
     $('p-info').textContent = `${lab}  -  ${endless() ? 'Infinite space' : 'Danger zone'}`;
-    $('p-note').textContent = online ? 'The match keeps running for your friends while you are in this menu.' : 'Exiting ends this game and takes you back to the title screen.';
+    { const p = me(); if (online === 'client' && cconn && p) cconn.send({ t: 'in', a: p.angle, b: 0 }); for (const k in keys) keys[k] = false; ptr.down = false; ptr.boostId = null; ptr.steerId = null; }   // a paused guest stops turning and boosting
+    $('p-note').textContent = online === 'client' ? 'The match keeps running for the others. Your snake keeps moving and can still be hit.' : online ? 'The match keeps running for your friends while you are in this menu.' : 'Exiting ends this game and takes you back to the title screen.';
     $('over').hidden = true; $('pause').hidden = false;
     try { $('p-resume').focus({ preventScroll: true }); } catch (e) { /* ignore */ }
   }
