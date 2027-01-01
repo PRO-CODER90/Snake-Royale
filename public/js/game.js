@@ -61,7 +61,7 @@
 
   // Pause freezes this screen. Only a host with friends in the room keeps going, because the match runs on their device.
   let redraw = false;
-  const frozen = () => menuOpen && !demo && (!online || online === 'client' || (online === 'host' && !conns.some((c) => c.open)));
+  const frozen = () => menuOpen && !demo && (!online || online === 'client' || (online === 'host' && !conns.some((c) => c.open && c.snake)));
 
   // ---------- sound ----------
   const Snd = {
@@ -1198,7 +1198,7 @@
     if (nowT - boardT > 100 || !boardTop) { boardT = nowT; boardTop = snakes.filter((s) => s.alive).sort((a, b) => b.len - a.len); }
     return { top: boardTop, rk: p && p.alive ? boardTop.indexOf(p) + 1 : 0, alive: boardTop.length };
   };
-  const playerCount = () => (online === 'host' ? 1 + conns.filter((c) => c.open).length : cliBoard.n);
+  const playerCount = () => (online === 'host' ? 1 + conns.filter((c) => c.open && c.snake).length : cliBoard.n);
   function updateRoom() {
     const r = $('room');
     if (!online || !roomCode) { r.hidden = true; if (!online) SDK.roomLeft(); return; }
@@ -1248,20 +1248,25 @@
       roundT = 6;
     }
   }
+  const seated = () => conns.filter((c) => c.snake).length;
+  function turnAway(conn) { conn.send({ t: 'full' }); setTimeout(() => { conn.close(); dropConn(conn); }, 300); }
   function onJoin(conn) {
-    if (conns.length >= 4) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); return; }
+    if (seated() >= 4) { turnAway(conn); return; }
+    const waiting = conns.filter((c) => !c.snake);
+    if (waiting.length >= 12) { waiting[0].close(); dropConn(waiting[0]); }
     conn.q = []; conn.known = new Set(); conn.inp = { a: 0, b: 0 }; conn.snake = null;
     conns.push(conn);
-    setTimeout(() => { if (!conn.snake && conns.includes(conn)) { conn.close(); dropConn(conn); } }, 10000);   // free the slot of a silent connection
+    setTimeout(() => { if (!conn.snake && conns.includes(conn)) { conn.close(); dropConn(conn); } }, 5000);   // free the slot of a silent connection
     conn.onMessage = (m) => hostMsg(conn, m);
     conn.onClose = () => dropConn(conn);
   }
   function hostMsg(conn, m) {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'hello' && !conn.snake) {
+      if (seated() >= 4) { turnAway(conn); return; }
       let s = snakes.find((q) => !q.isPlayer && !q.alive) || snakes.filter((q) => !q.isPlayer).sort((a, b) => a.len - b.len)[0];
       if (!s) { s = makeSnake('x', 0, -1, 0, 0, 0); snakes.push(s); }
-      const n = conns.indexOf(conn) + 1;
+      const n = seated() + 1;
       s.isPlayer = true; s.remote = conn; s.human = -1; s.name = cleanName(m.name) || `Friend ${n}`; s.hunter = false;
       s.hue = HUES[n % HUES.length]; s.skin = BOT_SKINS[n % BOT_SKINS.length]; s.think = 1e9;
       { const k = m.skin; if (Number.isInteger(k) && SKINS[k]) { s.skin = k; s.hue = SKINS[k].h; } }
@@ -1333,12 +1338,18 @@
     try { readHost(m); } catch (e) { leaveOnline(false); setStatus('The room sent bad data. You left the room.'); }
   }
   const num = (v, max) => clamp(Number(v) || 0, -max, max);
+  const list = (v) => { if (v === undefined || Array.isArray(v)) return v || []; throw new Error('bad list'); };
+  const plan = (z) => {
+    if (!z) return null;
+    if (!Array.isArray(z.ph) || z.ph.length > 12 || !z.ph.every((p) => p && ['cx', 'cy', 'r', 'hold', 'shrink'].every((k) => Number.isFinite(p[k])))) throw new Error('bad zone');
+    return z;
+  };
   function readHost(m) {
     if (!m) return;
     if (m.t === 'welcome') {
       const js = joinState; if (js) { js.done = true; clearTimeout(js.to); }
       online = 'client'; roomCode = js ? js.code : ''; arena = m.arena === 'zone' ? 'zone' : 'endless'; theme = (m.theme >>> 0) % THEMES.length; mode = 1; demo = false; myId = m.id;
-      snakes = []; humans = []; foods = []; parts = []; msgs = []; respawnQ = []; cliSnakes = new Map(); cliInfo = Object.create(null); zonePlan = m.zp || null; time = num(m.tm, 1e7); zone = zoneAt(time); phase = 'play';
+      snakes = []; humans = []; foods = []; parts = []; msgs = []; respawnQ = []; cliSnakes = new Map(); cliInfo = Object.create(null); zonePlan = plan(m.zp); time = num(m.tm, 1e7); zone = zoneAt(time); phase = 'play';
       menuOpen = false; $('menu').hidden = true; $('over').hidden = true; $('again').textContent = 'Respawn'; hintUntil = time + 8; deadSince = 0;
       SDK.gameplayStart(); updateRoom(); say(`You joined room ${roomCode}!`, '#9dffd2', 4);
     } else if (m.t === 'full') { const js = joinState; if (js) { js.done = true; clearTimeout(js.to); } setStatus('That room is full (5 players max).'); }
@@ -1347,9 +1358,10 @@
   function hostLeft() { leaveOnline(false); setStatus('The host closed the room.'); }
   function onSnap(m) {
     const now = performance.now();
-    if (m.zp) zonePlan = m.zp;
+    if (!Array.isArray(m.S) || !Array.isArray(m.Y)) throw new Error('bad snapshot');
+    if (m.zp) zonePlan = plan(m.zp);
     time = num(m.tm, 1e7); zone = zoneAt(time);
-    for (const e of (m.I || []).slice(0, 64)) { e[1] = cleanName(e[1]) || '?'; cliInfo[e[0]] = { name: e[1], hue: e[2], skin: e[3], pl: e[4], hn: e[5] }; const o = cliSnakes.get(e[0]); if (o) { o.name = e[1]; o.hue = e[2]; o.skin = e[3]; o.isPlayer = !!e[4]; o.hunter = !!e[5]; } }
+    for (const e of list(m.I).slice(0, 64)) { e[1] = cleanName(e[1]) || '?'; e[2] = num(e[2], 360); e[3] = num(e[3], 100) | 0; cliInfo[e[0]] = { name: e[1], hue: e[2], skin: e[3], pl: e[4], hn: e[5] }; const o = cliSnakes.get(e[0]); if (o) { o.name = e[1]; o.hue = e[2]; o.skin = e[3]; o.isPlayer = !!e[4]; o.hunter = !!e[5]; } }
     const seen = new Set();
     for (const raw of m.S.slice(0, 64)) {
       const e = [raw[0], num(raw[1], 1e6), num(raw[2], 1e6), num(raw[3], 1e4), num(raw[4], 50000), raw[5], num(raw[6], 100), num(raw[7], 100), num(raw[8], 100), num(raw[9], 1e6)];
@@ -1368,12 +1380,12 @@
       mine.alive = !!Y[0] && seen.has(myId); mine.rank = Y[1]; mine.maxLen = Y[3]; mine.diedAt = Y[4]; if (!mine.alive) mine.kills = Y[2];
     }
     snakes = [...cliSnakes.values()].filter((s) => s.alive);
-    cliBoard = { top: (m.L || []).slice(0, 5).map((e) => [e[0], cleanName(e[1]) || '?', e[2]]), rk: Y[1], alive: m.A, n: m.N };
+    cliBoard = { top: list(m.L).slice(0, 5).map((e) => [e[0], cleanName(e[1]) || '?', num(e[2], 50000)]), rk: Y[1], alive: num(m.A, 99), n: num(m.N, 5) };
     if (m.N !== shownN) { shownN = m.N; updateRoom(); }
-    if (m.F) { foods = []; for (let i = 0; i < Math.min(m.F.length, 12000); i += 5) foods.push({ x: m.F[i], y: m.F[i + 1], h: m.F[i + 2], t: m.F[i + 3], v: m.F[i + 4] / 10, ph: (i * 7) % 6 }); }
+    if (m.F !== undefined && list(m.F)) { foods = []; for (let i = 0; i < Math.min(m.F.length, 12000); i += 5) foods.push({ x: num(m.F[i], 1e6), y: num(m.F[i + 1], 1e6), h: Math.abs(num(m.F[i + 2], 360)), t: num(m.F[i + 3], 2) | 0, v: num(m.F[i + 4], 100) / 10, ph: (i * 7) % 6 }); }
     if (parts.length > 1200) parts.splice(0, parts.length - 1200);   // nothing else trims while paused
-    for (const e of (m.E || []).slice(0, 60)) {
-      if (e[0] === 'd') { deathFx(e[1], e[2], e[3]); const p = me(); if (p && Math.hypot(e[1] - p.x, e[2] - p.y) < 700) { shake = Math.max(shake, 7); Snd.boom(); } }
+    for (const e of list(m.E).slice(0, 60)) {
+      if (e[0] === 'd') { deathFx(num(e[1], 1e6), num(e[2], 1e6), num(e[3], 360)); const p = me(); if (p && Math.hypot(e[1] - p.x, e[2] - p.y) < 700) { shake = Math.max(shake, 7); Snd.boom(); } }
       else if (e[0] === 'm') { msgs.push({ text: String(e[1]).slice(0, 80), color: String(e[2]), t: time, life: +e[3] || 4 }); if (msgs.length > 4) msgs.shift(); }
     }
   }

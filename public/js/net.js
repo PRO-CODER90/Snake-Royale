@@ -18,7 +18,10 @@
       peer.on('open', () => { ready = true; h.onCode(code); });
       // losing the broker must not end a running room: players stay connected, so just reconnect
       peer.on('disconnected', () => { if (ready && !closed) setTimeout(() => { if (!closed && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 3000); });
-      peer.on('connection', (c) => { c.on('open', () => h.onJoin(wrap(c))); });
+      peer.on('connection', (c) => {
+        if (c.serialization !== 'json') { c.close(); return; }   // the game only speaks JSON
+        c.on('open', () => h.onJoin(wrap(c)));
+      });
       peer.on('error', (e) => {
         if (e && e.type === 'unavailable-id' && tries++ < 5 && !closed) { try { peer.destroy(); } catch (x) { /* ignore */ } make(); } else if (!closed && !ready) h.onError(e);
       });
